@@ -61,6 +61,9 @@ export function harmonise(days) {
       wk: x.wk ?? 0, wkMin: x.wkMin ?? 0, wkTypes: x.wkTypes || "",
       weight: x.weight ?? (isNum(f.weightG) ? f.weightG / 1000 : null),
       journal: x.j || null,
+      hr24: Array.isArray(x.hr24) ? x.hr24 : null, // 24 hourly mean HR values (null where missing)
+      stages: Array.isArray(x.stages) ? x.stages : null, // main-sleep segments [[startISO, endISO, stage]]
+      workouts: Array.isArray(f.workouts) ? f.workouts : null,
     };
   });
 }
