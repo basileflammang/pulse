@@ -30,7 +30,9 @@ async function boot() {
     }
   }
   const r = await G.handleRedirect().catch(() => null);
+  S.vault = await fetch("vault.dat", { cache: "no-cache" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
   await reload();
+  S.vaultSeen = await store.kvGet("vaultGenerated");
   S.tab = sessionStorage.getItem("tab") || "today";
   render();
   if (r && r.error && r.error !== "state_mismatch") {
@@ -183,6 +185,7 @@ function renderToday() {
   const d = new Date();
   header(greeting(), d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }));
 
+  if (S.vault && S.vaultSeen && S.vault.generated > S.vaultSeen) unlockCard("Updated history available", "A newer version of your built-in history was published. Unlock it to merge it in.");
   for (const a of E.alerts(S.H)) card(`<h3>${esc(a.title)}</h3><p class="note">${esc(a.text)}</p>`, `alert ${a.level === "bad" ? "bad" : ""}`);
 
   const rings = card(`<div class="rings"></div><p class="note" id="advice" style="margin-top:12px"></p>`);
@@ -565,8 +568,55 @@ async function exportBackup() {
   a.click();
 }
 
+// ------------------------------------------------------------------ encrypted built-in history
+
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function unlockVault(pw) {
+  const v = S.vault;
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw.trim().toLowerCase()), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b64(v.salt), iterations: v.iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(v.iv) }, key, b64(v.ct)); // throws on a wrong password
+  const b = JSON.parse(new TextDecoder().decode(plain));
+  const n = await store.mergeDays(b.days || []);
+  if (b.labs) await store.kvSet("labs", b.labs);
+  if (b.profile) await store.kvSet("profile", b.profile);
+  await store.kvSet("vaultGenerated", v.generated);
+  S.vaultSeen = v.generated;
+  return n;
+}
+
+function unlockCard(title, text) {
+  const c = card(`<h3>${title}</h3><p class="note">${text}</p>
+    <input type="password" id="vpw" placeholder="Password" autocomplete="current-password" autocapitalize="none" style="width:100%;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;margin:8px 0">
+    <button class="btn" id="vgo">Unlock</button>`);
+  const go = async () => {
+    const btn = $("#vgo", c);
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spin"></span> Unlocking…`;
+    try {
+      const n = await unlockVault($("#vpw", c).value);
+      await reload();
+      S.tab = "today";
+      render();
+      toast(`Loaded ${n.toLocaleString()} days`);
+      autoSync(false);
+    } catch (_) {
+      btn.disabled = false;
+      btn.textContent = "Unlock";
+      toast("Wrong password");
+    }
+  };
+  $("#vgo", c).onclick = go;
+  $("#vpw", c).onkeydown = (e) => e.key === "Enter" && go();
+  return c;
+}
+
 function renderWelcome() {
   header("Pulse", "Your WHOOP, Fitbit & Apple Health history in one place");
+  if (S.vault) {
+    unlockCard("Unlock your history", "Your 7 years of data are built into the app, encrypted. Enter your password once; after that it stays on this phone.");
+    return;
+  }
   card(`<h3>1 · Import your history</h3><p class="note">Pick <b>pulse_history.json</b> (Files → iCloud Drive → Desktop → Health). It's read on this phone only.</p>
     <label class="btn" style="display:block;text-align:center">Choose file<input type="file" id="imp" style="display:none"></label>`);
   card(`<h3>2 · Connect Google</h3><p class="note">Pulse then pulls new Fitbit Air data from Google every time you open it.</p>${G.configured() ? `<button class="btn secondary" id="connect">Connect Google</button>` : `<p class="note">Google client ID not set yet.</p>`}`);
