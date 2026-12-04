@@ -1,5 +1,5 @@
 // App-shell cache so Pulse opens instantly and offline. Data lives in IndexedDB, not here.
-const CACHE = "pulse-v1";
+const CACHE = "pulse-v2";
 const SHELL = ["./", "index.html", "styles.css", "manifest.webmanifest", "js/app.js", "js/engine.js", "js/bioage.js",
   "js/charts.js", "js/store.js", "js/google.js", "js/config.js", "icons/icon-180.png", "icons/icon-192.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
