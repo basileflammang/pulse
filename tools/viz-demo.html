@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Pulse viz demo</title>
+<link rel="stylesheet" href="../styles.css">
+<link rel="stylesheet" href="../css/viz.css">
+</head>
+<body>
+<h1>Viz demo</h1>
+<p class="muted" id="src">Loading…</p>
+<main id="out"></main>
+<script type="module">
+// Renders every js/viz.js chart. On localhost it can load a private history file via
+// ?data=relative/path.json (never committed); otherwise it uses synthetic data.
+import * as E from "../js/engine.js";
+import * as V from "../js/viz.js";
+
+const out = document.getElementById("out");
+const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const param = new URLSearchParams(location.search).get("data");
+
+function synth() {
+  const days = [], start = Date.UTC(2025, 8, 11);
+  for (let i = 0; i < 420; i++) {
+    const d = new Date(start + i * 864e5).toISOString().slice(0, 10);
+    const bed = 60 + 50 * Math.sin(i / 9) + (Math.random() - 0.5) * 80; // minutes after midnight
+    const len = 430 + (Math.random() - 0.5) * 90;
+    const t = (m) => { const x = new Date(Date.parse(d + "T00:00:00Z") + m * 60000).toISOString(); return x.slice(0, 10) + " " + x.slice(11, 19); };
+    const hrv = 88 - bed / 8 + (len - 430) / 8 + (Math.random() - 0.5) * 22;
+    days.push({ d, steps: 6000 + Math.random() * 9000, w: { hrv, rhr: 44 + (Math.random() - 0.5) * 5, rec: Math.max(5, Math.min(99, 50 + (hrv - 85) * 2.2)), strain: 4 + Math.random() * 12, asleep: len - 30, inBed: len, on: t(bed), off: t(bed + len) } });
+  }
+  return { days };
+}
+
+const data = local && param && /^[\w./-]+\.json$/.test(param) ? await fetch(param).then((r) => r.json()).catch(() => null) : null;
+const src = data || synth();
+document.getElementById("src").textContent = data ? `Local file · ${src.days.length} days` : "Synthetic data";
+const H = E.addLoad(E.addBaselines(E.harmonise(src.days)));
+E.addReadiness(H);
+const dev = H.filter((h) => h.device !== "phone");
+const nights = V.nightsFromH(H);
+
+// synthetic stages / hourly HR where the history has none
+const last = nights[nights.length - 1];
+const realSt = [...H].reverse().find((h) => Array.isArray(h.stages) && h.stages.length);
+const stages = realSt ? realSt.stages : [];
+if (!realSt && last) {
+  let t = Date.parse(last.on.replace(" ", "T") + "Z");
+  const seq = [["light", 20], ["deep", 45], ["light", 30], ["rem", 22], ["awake", 4], ["light", 38], ["deep", 28], ["light", 35], ["rem", 30], ["light", 40], ["rem", 38], ["awake", 3], ["light", 25], ["rem", 42]];
+  const f = (ms) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  for (const [s, m] of seq) { stages.push([f(t), f(t + m * 60000), s]); t += m * 60000; }
+}
+const hourRows = (H.some((h) => h.hr24) ? H.filter((h) => h.hr24).slice(-60).map((h) => ({ d: h.d, hours: h.hr24 }))
+  : H.slice(-60).map((h, i) => ({ d: h.d, hours: Array.from({ length: 24 }, (_, k) => (k >= 1 && k < 9 ? 46 + 3 * Math.sin(k + i) : 64 + 12 * Math.sin(k / 3) + ((i * 7) % 9))) })));
+
+const corrKeys = [["HRV", "hrv"], ["RHR", "rhr"], ["Sleep", "asleep"], ["Recovery", "rec"], ["Strain", "strain"], ["Steps", "steps"]];
+const corr = (a, b) => {
+  const p = dev.filter((h) => E.isNum(h[a]) && E.isNum(h[b]));
+  const n = p.length; if (n < 10) return [null, n];
+  const mx = p.reduce((s, h) => s + h[a], 0) / n, my = p.reduce((s, h) => s + h[b], 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (const h of p) { sxy += (h[a] - mx) * (h[b] - my); sxx += (h[a] - mx) ** 2; syy += (h[b] - my) ** 2; }
+  return [sxy / Math.sqrt(sxx * syy), n];
+};
+const M = corrKeys.map(([, a]) => corrKeys.map(([, b]) => corr(a, b)));
+const months = {};
+for (const h of dev) if (E.isNum(h.hrv)) (months[h.d.slice(0, 7)] ||= []).push(h.hrv);
+
+const charts = [
+  ["Gauge", () => V.gauge(H[H.length - 1].readiness ?? 72, { min: 1, max: 99, label: "Readiness", zones: [{ to: 33, color: "var(--bad)" }, { to: 66, color: "var(--ok)" }, { to: 99, color: "var(--good)" }], sub: "Today's readiness from HRV, RHR and sleep vs your baseline." })],
+  ["Calendar heatmap · steps", () => V.calendarHeatmap(V.pointsFromH(H, "steps"), { fmt: (v) => Math.round(v).toLocaleString() })],
+  ["Calendar heatmap · HRV", () => V.calendarHeatmap(V.pointsFromH(dev, "hrv"), { fmt: (v) => Math.round(v) + " ms", color: "var(--hrv)", years: 2 })],
+  ["Actogram · 60 nights", () => V.actogram(nights, { days: 60 })],
+  ["Actogram · 14 nights", () => V.actogram(nights, { days: 14 })],
+  ["Polar clock · 90 nights", () => V.polarClock(nights, { days: 90 })],
+  ["Poincaré · HRV", () => V.lagPlot(dev.map((h) => h.hrv), { label: "HRV" })],
+  ["Correlation matrix", () => V.corrMatrix({ labels: corrKeys.map((k) => k[0]), matrix: M.map((r) => r.map((c) => c[0])), n: M.map((r) => r.map((c) => c[1])) })],
+  ["Ridgeline · HRV by month", () => V.ridgeline(Object.entries(months).map(([label, values]) => ({ label, values })), { fmt: (v) => Math.round(v) })],
+  ["Scatter · sleep vs HRV", () => V.scatterFit(dev.filter((h) => h.asleep && h.hrv).map((h) => [h.asleep / 60, h.hrv, h.d]), { xLabel: "hours asleep", yLabel: "ms HRV", fmtY: (v) => Math.round(v) })],
+  ["Quadrant · strain vs recovery", () => V.quadrant(dev.filter((h) => E.isNum(h.load) && E.isNum(h.rec)).map((h) => ({ x: h.load, y: h.rec, d: h.d })), { xLabel: "Strain", yLabel: "Recovery", yMid: 66, labels: ["Rested", "Primed", "Run down", "Overreaching"] })],
+  ["Hypnogram · last night with stages", () => V.hypnogram(stages)],
+  ["Hour heatmap · HR", () => V.hourHeatmap(hourRows)],
+  ["Histogram · HRV", () => V.histogram(dev.map((h) => h.hrv), { marker: dev[dev.length - 1]?.hrv, fmt: (v) => Math.round(v), unit: "" })],
+  ["Path diagram", () => V.pathDiagram({ nodes: [{ id: "bed", label: "Later bedtime" }, { id: "strain", label: "Yesterday strain" }, { id: "sleep", label: "Sleep duration" }, { id: "hrv", label: "Next-day HRV" }, { id: "rdy", label: "Readiness" }], edges: [{ from: "bed", to: "sleep", coef: -0.45, p: 0.001 }, { from: "bed", to: "hrv", coef: -0.42, p: 0.002 }, { from: "sleep", to: "hrv", coef: 0.28, p: 0.03 }, { from: "strain", to: "hrv", coef: -0.08, p: 0.4 }, { from: "hrv", to: "rdy", coef: 0.71, p: 0.0001 }, { from: "sleep", to: "rdy", coef: 0.22, p: 0.08 }] })],
+  ["Path diagram · 3 layers", () => V.pathDiagram({ nodes: [{ id: "a", label: "Bedtime" }, { id: "b", label: "Sleep" }, { id: "s", label: "Steps" }, { id: "c", label: "HRV" }], edges: [{ from: "a", to: "b", coef: -0.5, p: 0.001 }, { from: "b", to: "c", coef: 0.3, p: 0.02 }, { from: "a", to: "c", coef: -0.35, p: 0.01 }, { from: "s", to: "c", coef: 0.05, p: 0.6 }] })],
+  ["Empty state", () => V.scatterFit([])],
+];
+for (const [t, f] of charts) {
+  const card = document.createElement("div");
+  card.className = "card";
+  const h = document.createElement("h3");
+  h.textContent = t;
+  card.appendChild(h);
+  try { card.appendChild(f()); } catch (e) { card.append(String(e.stack || e)); console.error(e); }
+  out.appendChild(card);
+}
+</script>
+</body>
+</html>

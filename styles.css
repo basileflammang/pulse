@@ -62,7 +62,7 @@ a { color: var(--accent); }
 .age-row { display: flex; align-items: flex-end; gap: 14px; }
 .age-delta { font-size: 15px; font-weight: 600; padding-bottom: 8px; }
 .seg { display: flex; background: var(--card2); border-radius: 12px; padding: 3px; gap: 2px; margin: 8px 0; }
-.seg button { flex: 1; border: 0; background: none; color: var(--muted); padding: 7px 0; border-radius: 9px; font: inherit; font-size: 13px; }
+.seg button { flex: 1; border: 0; background: none; color: var(--muted); padding: 7px 0; min-height: 44px; border-radius: 9px; font: inherit; font-size: 13px; }
 .seg button.on { background: var(--track); color: var(--text); font-weight: 600; }
 .btn { appearance: none; border: 0; border-radius: 14px; padding: 13px 16px; font: inherit; font-weight: 600; background: var(--accent); color: #08101f; width: 100%; margin: 6px 0; }
 .btn.secondary { background: var(--card2); color: var(--text); border: 1px solid var(--line); }
@@ -117,7 +117,7 @@ nav.tabs button.on { color: var(--text); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .fade-in { animation: fade .35s ease both; }
 @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 8px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 0; padding: 12px 0; min-height: 44px; box-sizing: border-box; }
 .note { font-size: 12.5px; color: var(--muted); }
 .rings .ring-box { flex: 1; min-width: 0; }
 .rings svg.ring { width: 100%; max-width: 108px; height: auto; display: block; margin: 0 auto; }
@@ -126,3 +126,72 @@ details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-
 .metric svg.spark { flex-shrink: 1; min-width: 0; max-width: 46%; }
 nav.tabs { padding-left: 4px; padding-right: 4px; }
 nav.tabs button { flex: 1; min-width: 0; padding: 4px 0; }
+
+/* ---------------------------------------------------------------- v4: navigation & tappable surfaces */
+.header { display: block; }
+.header-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.header-title { min-width: 0; }
+.header .btn.small { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+.header .btn.small.icon-btn { font-size: 20px; padding: 6px 10px; }
+#main[data-route="discover"] .dc-intro h3 { display: none; }
+.back-btn, .h2-link, .card-link, .tap {
+  appearance: none; -webkit-appearance: none; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.back-btn { color: var(--accent); font-size: 16px; font-weight: 500; padding: 10px 12px 6px 0; min-height: 44px; display: inline-flex; align-items: center; margin-left: -2px; }
+.chev { color: var(--muted); font-size: 18px; line-height: 1; margin-left: 6px; opacity: .75; font-weight: 400; }
+.tap { transition: transform .12s ease, background-color .15s ease, border-color .15s ease; touch-action: manipulation; }
+.tap:active { transform: scale(.975); }
+.tap:focus-visible, .card-link:focus-visible, .h2-link:focus-visible, .back-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* rings as buttons */
+.rings .ring-box.tap { padding: 6px 2px 4px; border-radius: 16px; min-height: 44px; display: block; text-align: center; }
+.rings .ring-box.tap:active { background: var(--card2); }
+.ring-box .ring-title { display: flex; align-items: center; justify-content: center; }
+.ring-box .ring-title .chev { font-size: 15px; margin-left: 3px; }
+
+/* metric tiles as buttons */
+button.metric { width: 100%; min-height: 76px; border: 1px solid transparent; color: var(--text); }
+button.metric:active { border-color: var(--line); background: var(--track); }
+.metric .k { display: flex; align-items: center; justify-content: space-between; }
+.metric .k .chev { font-size: 15px; margin-left: 4px; }
+
+/* whole-card buttons */
+.card.tap-card { display: block; width: 100%; position: relative; padding-right: 34px; color: var(--text); background: var(--card); border: 1px solid var(--line); min-height: 56px; }
+.card.tap-card:active { background: var(--card2); }
+.card.tap-card > .chev { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 22px; }
+.card.tap-card h3 { margin-bottom: 2px; }
+
+/* card title as link (chart stays interactive below) */
+.card-link { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: -8px 0 4px; padding: 0; color: var(--text); }
+.card-link h3 { margin: 0; flex: 1; min-width: 0; }
+.card-link-r { flex-shrink: 0; }
+.card-link:active h3 { color: var(--accent); }
+.h2-link { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0; }
+.h2-link h2 { margin: 18px 0 8px; }
+
+/* today: plan + discoveries teasers */
+.kicker { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.plan-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-end; margin-bottom: 4px; }
+.plan-call { font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+.plan-call.push { color: var(--good); } .plan-call.maintain { color: var(--ok); } .plan-call.recover { color: var(--bad); }
+.plan-num b { font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-num .kicker { white-space: nowrap; }
+.plan-lever b { color: var(--text); }
+.plan-card { border-left: 3px solid var(--accent); }
+.disc-row { display: grid; grid-template-columns: 62px 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.disc-row:last-of-type { border-bottom: 0; }
+.disc-kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
+.disc-title { min-width: 0; line-height: 1.3; }
+.disc-card .pill { font-size: 11px; padding: 2px 7px; }
+
+/* loading & errors */
+.skel-line, .skel-block { border-radius: 8px; background: linear-gradient(90deg, var(--card2) 0%, var(--track) 50%, var(--card2) 100%); background-size: 200% 100%; animation: shimmer 1.3s ease-in-out infinite; }
+.skel-line { height: 14px; margin: 9px 0; }
+.skel-line.short { width: 55%; }
+.skel-block { height: 160px; margin-top: 12px; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.loading-row { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+.render-err { border-style: dashed; }
+.render-err .note { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .tap, .ring-arc, .fade-in, .skel-line, .skel-block { transition: none; animation: none; } }
+nav.tabs button { min-height: 48px; }

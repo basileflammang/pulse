@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { webcrypto as crypto } from "node:crypto";
 
 const [src, out] = process.argv.slice(2);
-const pw = process.env.PULSE_PASSWORD;
+const pw = process.env.PULSE_PASSWORD && process.env.PULSE_PASSWORD.trim().toLowerCase(); // app.js unlockVault normalises the same way
 if (!src || !out || !pw) {
   console.error("usage: PULSE_PASSWORD=... node encrypt-history.mjs <in.json> <out.dat>");
   process.exit(2);

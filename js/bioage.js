@@ -64,7 +64,13 @@ export function phenoAge(lab, age, allLabs = []) {
     .sort((a, b) => Math.abs(b.years) - Math.abs(a.years));
   const notes = ["PhenoAge was built on US adults aged 20-84; at 24 a healthy result typically lands around 10 years below real age, so watch the gap and its trend more than the number."];
   if (x.mcv < 82) notes.push("Your red cells are small (MCV ≈ 80, the same since 2011). PhenoAge rewards low MCV, which flatters your result by ~2-3 years.");
-  return { age: pa, imputed, contrib, note: notes.join(" ") };
+  // honesty flags: >1 borrowed marker = low confidence; the model was fitted on adults 20-84,
+  // so a result under 18 (or a test taken before 20) is outside what it can say much about
+  const lowConfidence = imputed.length > 1;
+  const outOfRange = pa < 18 || age < 20;
+  if (lowConfidence) notes.push(`${imputed.length} of 9 markers were borrowed from another test, so treat this one as a rough estimate.`);
+  if (outOfRange) notes.push(age < 20 ? "This test was taken before 20, below the age range PhenoAge was built on." : "A result under 18 is below the range the model was built on; it means 'very young markers', not a precise age.");
+  return { age: pa, imputed, contrib, lowConfidence, outOfRange, note: notes.join(" ") };
 }
 
 // ------------------------------------------------------------------ wearable age
@@ -108,8 +114,16 @@ export function wearableAge(H, profile) {
   const recent = H.filter((h) => end - h.t <= 90 * 864e5);
   const age = (end - Date.parse(profile.birthDate + "T12:00:00")) / (365.2425 * 864e5);
   const steps = median(recent.map((h) => h.steps).filter(isNum));
-  const rhr = median(recent.map((h) => h.rhr).filter(isNum));
-  const sleepH = median(recent.map((h) => h.asleep).filter(isNum)) / 60;
+  // Resting HR and sleep are measured differently by each wearable (WHOOP vs Fitbit), so use
+  // only the current device once it has 14+ nights in the window; otherwise pool.
+  const lastDev = [...recent].reverse().find((h) => h.device !== "phone");
+  const dev = lastDev ? lastDev.device : null;
+  const devRows = dev ? recent.filter((h) => h.device === dev && isNum(h.rhr)) : [];
+  const basis = devRows.length >= 14 ? recent.filter((h) => h.device === dev) : recent;
+  const rhrVals = basis.map((h) => h.rhr).filter(isNum);
+  const rhr = median(rhrVals);
+  const sleepH = median(basis.map((h) => h.asleep).filter(isNum)) / 60;
+  const devName = devRows.length >= 14 ? (dev === "whoop" ? "WHOOP" : dev === "fitbit" ? "Fitbit" : dev) : "all devices";
   const sri = sleepRegularityIndex(recent);
   const comps = [];
   if (isNum(rhr)) {
@@ -122,7 +136,7 @@ export function wearableAge(H, profile) {
       value: `est. VO₂max ${round(vo2)} · fitness age ${Math.round(fitnessAge(vo2, profile.sex))}${fitnessAge(vo2, profile.sex) <= 20 ? " or less" : ""}`,
       years: yrs(Math.pow(0.87, (vo2 - target) / 3.5)), // Kodama 2009: −13% mortality per +1 MET
     });
-    comps.push({ name: "Resting heart rate", value: `${round(rhr, 1)} bpm while asleep`, years: yrs(Math.pow(1.09, (Math.max(rhr, 45) - 60) / 10)) }); // Zhang 2016
+    comps.push({ name: "Resting heart rate", value: `${round(rhr, 1)} bpm while asleep · ${devName}, ${rhrVals.length} nights`, years: yrs(Math.pow(1.09, (Math.max(rhr, 45) - 60) / 10)) }); // Zhang 2016
   }
   if (isNum(steps)) comps.push({ name: "Daily steps", value: `${Math.round(steps).toLocaleString()} median`, years: yrs(Math.exp(stepsLogHR(steps) - stepsLogHR(8000))) });
   if (isNum(sleepH)) comps.push({ name: "Sleep duration", value: `${round(sleepH, 1)} h median`, years: yrs(sleepH < 6 ? 1.12 : sleepH < 7 ? 1.05 : sleepH > 9 ? 1.3 : 1) }); // Cappuccio 2010
@@ -132,6 +146,7 @@ export function wearableAge(H, profile) {
   return {
     age: age + total,
     chrono: age,
+    basis: { device: devName, rhrNights: rhrVals.length },
     components: comps.sort((a, b) => a.years - b.years),
     note: "Built like WHOOP Age: each metric's published link with lifespan (vs a healthy target) is turned into years with the Gompertz law, at 60% weight because the metrics overlap. Sources: Paluch 2022 (steps), Windred 2024 (sleep regularity), Zhang 2016 (resting HR), Kodama 2009 (fitness), Cappuccio 2010 (sleep). VO₂max is estimated from resting HR (±10 years of uncertainty), and these studies were mostly on older adults, so read it as a direction, not a diagnosis.",
   };

@@ -20,6 +20,12 @@ const median = (a) => {
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 export const round = (x, n = 0) => (isNum(x) ? Math.round(x * 10 ** n) / 10 ** n : null);
 
+/** Local calendar date "YYYY-MM-DD" (toISOString() is UTC, so it says "yesterday" after midnight in Europe). */
+export function localDate(ms = Date.now()) {
+  const dt = new Date(ms), p = (n) => String(n).padStart(2, "0");
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+}
+
 export function ageOn(birthDate, d) {
   return (t(d) - Date.parse(birthDate + "T12:00:00")) / (365.2425 * DAY);
 }
@@ -28,8 +34,11 @@ export function ageOn(birthDate, d) {
 
 /** One normalised record per day, picking the best source for each metric. */
 export function harmonise(days) {
-  return days.map((x) => {
-    const w = x.w || {}, f = x.f || {};
+  // one row per day, oldest first (later duplicates win), whatever order storage hands us
+  const byD = new Map();
+  for (const x of Array.isArray(days) ? days : []) if (x && typeof x.d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.d)) byD.set(x.d, x);
+  return [...byD.values()].sort((a, b) => (a.d < b.d ? -1 : 1)).map((x) => {
+    const w = obj(x.w), f = obj(x.f);
     const device = isNum(w.hrv) || isNum(w.rec) ? "whoop" : Object.keys(f).length ? "fitbit" : "phone";
     // HRV: WHOOP weights its RMSSD to the last deep-sleep period, so on Fitbit the closest
     // equivalent is the deep-sleep RMSSD, not the whole-night average (which is much flatter).
@@ -48,29 +57,37 @@ export function harmonise(days) {
       d: x.d, t: t(x.d), device,
       hrv, hrvAvg: isNum(f.hrv) ? f.hrv : null, rhr, rhrDevice: isNum(f.rhr) ? f.rhr : null,
       asleep, deep, rem, light, awake,
-      inBed: isNum(w.inBed) ? w.inBed : isNum(f.inBed) ? f.inBed : x.inBedA ?? null,
-      on: w.on || (f.on ? isoLocal(f.on) : null), off: w.off || (f.off ? isoLocal(f.off) : null),
+      inBed: isNum(w.inBed) ? w.inBed : isNum(f.inBed) ? f.inBed : num(x.inBedA),
+      on: clockStr(w.on) || isoLocal(f.on), off: clockStr(w.off) || isoLocal(f.off),
       need: isNum(w.need) ? w.need : null,
-      resp: isNum(w.resp) ? w.resp : isNum(f.resp) ? f.resp : x.respA ?? null,
-      spo2: isNum(w.spo2) ? w.spo2 : isNum(f.spo2) ? f.spo2 : x.spo2A ?? null,
+      resp: isNum(w.resp) ? w.resp : isNum(f.resp) ? f.resp : num(x.respA),
+      spo2: isNum(w.spo2) ? w.spo2 : isNum(f.spo2) ? f.spo2 : num(x.spo2A),
       skin: isNum(w.skin) ? w.skin : null, tempDev,
       rec: isNum(w.rec) ? w.rec : null, strain: isNum(w.strain) ? w.strain : null, azmPts,
       steps: isNum(f.steps) ? f.steps : isNum(x.steps) ? x.steps : null,
-      kcalActive: x.akcal ?? null, km: x.km ?? null, flights: x.flights ?? null,
-      walkSpeed: x.walkSpeed ?? null, stepLen: x.stepLen ?? null, asym: x.asym ?? null,
-      wk: x.wk ?? 0, wkMin: x.wkMin ?? 0, wkTypes: x.wkTypes || "",
-      weight: x.weight ?? (isNum(f.weightG) ? f.weightG / 1000 : null),
-      journal: x.j || null,
-      hr24: Array.isArray(x.hr24) ? x.hr24 : null, // 24 hourly mean HR values (null where missing)
+      kcalActive: num(x.akcal), km: num(x.km), flights: num(x.flights),
+      walkSpeed: num(x.walkSpeed), stepLen: num(x.stepLen), asym: num(x.asym),
+      wk: num(x.wk) ?? 0, wkMin: num(x.wkMin) ?? 0, wkTypes: typeof x.wkTypes === "string" ? x.wkTypes : "",
+      weight: num(x.weight) ?? (isNum(f.weightG) ? f.weightG / 1000 : null),
+      journal: x.j && typeof x.j === "object" ? x.j : null,
+      hr24: Array.isArray(x.hr24) && x.hr24.length === 24 ? x.hr24 : null, // 24 hourly mean HR values (null where missing)
       stages: Array.isArray(x.stages) ? x.stages : null, // main-sleep segments [[startISO, endISO, stage]]
-      workouts: Array.isArray(f.workouts) ? f.workouts : null,
+      // Fitbit (live sync) and WHOOP (history) workouts; same shape, `src` tells them apart
+      workouts: Array.isArray(f.workouts) || Array.isArray(w.workouts) ? [...(Array.isArray(f.workouts) ? f.workouts : []), ...(Array.isArray(w.workouts) ? w.workouts : [])] : null,
     };
   });
 }
 
+const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+const num = (v) => (isNum(v) ? v : null);
+// WHOOP clock strings "YYYY-MM-DD HH:MM:SS" pass through; anything else is dropped
+const clockStr = (s) => (typeof s === "string" && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s) ? s : null);
+
 function isoLocal(z) {
-  // "2026-11-20T01:50:00Z" -> local "YYYY-MM-DD HH:MM:SS"
+  // "2026-11-20T01:50:00Z" -> local "YYYY-MM-DD HH:MM:SS" (null when missing or unparseable)
+  if (typeof z !== "string" && typeof z !== "number") return null;
   const dt = new Date(z);
+  if (!isFinite(dt.getTime())) return null;
   const p = (n) => String(n).padStart(2, "0");
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())} ${p(dt.getHours())}:${p(dt.getMinutes())}:${p(dt.getSeconds())}`;
 }
@@ -81,6 +98,9 @@ function isoLocal(z) {
  * Adds z-scores vs the previous `win` days *from the same device* (min `minN` points).
  * HRV is analysed on a log scale (ln RMSSD), as in HRV4Training / Plews et al.
  */
+// smallest believable night-to-night spread per metric (units after the transform: ln ms for HRV)
+const SD_FLOOR = { hrv: 0.05, rhr: 2, resp: 0.3, asleep: 20, skin: 0.15, spo2: 0.5 };
+
 export function addBaselines(H, win = 60, minN = 14) {
   const keys = [
     ["hrv", (v) => Math.log(v)],
@@ -102,9 +122,12 @@ export function addBaselines(H, win = 60, minN = 14) {
         cur.calibrating = true;
         continue;
       }
-      // robust baseline: median and 1.4826*MAD, z clipped to ±3 (one bad night can't skew it)
+      // robust baseline: median and 1.4826*MAD, z clipped to ±3 (one bad night can't skew it).
+      // The MAD collapses on whole-number metrics (WHOOP RHR: most nights within ±1 bpm), which
+      // made a 5 bpm rise read as >3 SD, so the spread is floored at 0.6x the classic SD and at
+      // a per-metric minimum day-to-day noise level.
       const m = median(vals);
-      const s = 1.4826 * median(vals.map((v) => Math.abs(v - m))) || sd(vals);
+      const s = Math.max(1.4826 * median(vals.map((v) => Math.abs(v - m))) || 0, 0.6 * (sd(vals) || 0), SD_FLOOR[k] || 0);
       cur[k + "Base"] = k === "hrv" ? Math.exp(m) : m;
       cur[k + "Sd"] = s;
       cur[k + "Z"] = s > 0 ? clamp((tf(cur[k]) - m) / s, -3, 3) : 0;
@@ -177,20 +200,26 @@ export function addLoad(H) {
       h.loadEstimated = true;
     }
   }
+  // EWMAs start on the first day with real or estimated load: before that (phone-only era)
+  // acute/chronic/ctl/atl/tsb stay null instead of a misleading flat zero. After it, a day
+  // without load counts as a rest day (0).
+  const first = H.findIndex((h) => isNum(h.load));
   let a = null, c = null;
   const la = 2 / (7 + 1), lc = 2 / (28 + 1);
-  for (const h of H) {
+  let ctl = 0, atl = 0;
+  for (let i = 0; i < H.length; i++) {
+    const h = H[i];
+    if (first < 0 || i < first) {
+      h.acute = h.chronic = h.acwr = h.ctl = h.atl = h.tsb = null;
+      continue;
+    }
     const x = isNum(h.load) ? h.load : 0;
     a = a == null ? x : a + la * (x - a);
     c = c == null ? x : c + lc * (x - c);
     h.acute = a;
     h.chronic = c;
     h.acwr = c > 0.5 ? a / c : null;
-  }
-  // Banister fitness / fatigue / form (CTL 42 d, ATL 7 d, TSB = CTL - ATL)
-  let ctl = 0, atl = 0;
-  for (const h of H) {
-    const x = isNum(h.load) ? h.load : 0;
+    // Banister fitness / fatigue / form (CTL 42 d, ATL 7 d, TSB = CTL - ATL)
     ctl += (x - ctl) / 42;
     atl += (x - atl) / 7;
     h.ctl = ctl;
@@ -255,10 +284,19 @@ export function addReadiness(H) {
   }
   // Fallback weights shaped like published readiness scores (HRV-led).
   const W = w || [55, 14, -8, 5, -3, -6];
+  // The first nights on a new device rest on a 14-21 night baseline whose spread is still
+  // noisy, so they are flagged `readinessCalibrating` and pulled part-way to a typical day.
+  const CAL = 7, scored = {};
   for (let i = 0; i < H.length; i++) {
     const h = H[i];
+    delete h.readinessCalibrating;
     if (!isNum(h.hrvZ) && !isNum(h.rhrZ)) continue;
-    const s = features(h, H[i - 1]).reduce((acc, x, j) => acc + x * W[j], 0);
+    let s = features(h, H[i - 1]).reduce((acc, x, j) => acc + x * W[j], 0);
+    const k = (scored[h.device] = (scored[h.device] || 0) + 1) - 1;
+    if (k < CAL) {
+      s = W[0] + (s - W[0]) * (0.6 + (0.4 * k) / CAL);
+      h.readinessCalibrating = true;
+    }
     h.readiness = clamp(Math.round(s), 1, 99);
   }
   return { weights: W, r2, n: X.length, learned: !!w };

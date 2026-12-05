@@ -103,25 +103,221 @@ const civil = (s) => {
   return { date: { year: y, month: m, day: d }, time: { hours: 0, minutes: 0, seconds: 0, nanos: 0 } };
 };
 const civilDate = (c) => (c && c.date ? `${c.date.year}-${String(c.date.month).padStart(2, "0")}-${String(c.date.day).padStart(2, "0")}` : c && c.year ? `${c.year}-${String(c.month).padStart(2, "0")}-${String(c.day).padStart(2, "0")}` : null);
-const n = (v) => (v === undefined || v === null || v === "" ? undefined : Number(v));
+const n = (v) => {
+  if (v === undefined || v === null || v === "") return undefined;
+  const x = Number(v);
+  return Number.isFinite(x) ? x : undefined;
+};
+const int = (v) => (n(v) === undefined ? undefined : Math.round(n(v)));
+const pad = (x) => String(x).padStart(2, "0");
 const localDay = (z) => {
   const d = new Date(z);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
+/** "780s" | "780" | 780 -> 780 (seconds), else undefined. */
+export const secs = (v) => n(typeof v === "string" ? v.replace(/s$/, "") : v);
+
+// ------------------------------------------------------------------ pure parsers (tested in node)
+
+/**
+ * UTC instant + Google utcOffset ("3600s") -> local ISO with offset: "2026-12-03T01:20:00+01:00".
+ * Without an offset the device's own time zone at that instant is used.
+ */
+export function toLocalIso(z, utcOffset) {
+  const ms = Date.parse(z);
+  if (!Number.isFinite(ms)) return null;
+  let off = secs(utcOffset);
+  if (off === undefined) off = -new Date(ms).getTimezoneOffset() * 60;
+  const t = new Date(ms + off * 1000);
+  const sign = off < 0 ? "-" : "+";
+  const a = Math.abs(Math.round(off / 60));
+  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}T${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}:${pad(t.getUTCSeconds())}${sign}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+}
+
+const KIND_RULES = [
+  ["walk", /walk|commut|marche/], ["hike", /hik|randonn/], ["run", /run|treadmill|course|jog/],
+  ["racket", /squash|tennis|racket|raquette|padel|badminton|pickle/],
+  ["strength", /strength|weight|bodybuild|gymnast|crossfit|functional|body fit|muscu|hiit/],
+  ["row", /row|canoe|kayak|ramer|rameur|canot/], ["cycle", /bik|cycl|spin|vélo|velo/],
+  ["swim", /swim|natation|nage/], ["combat", /jiu|wrestl|box|martial|judo|karate|mma/],
+  ["team", /volley|frisbee|hockey|football|soccer|basket|rugby|handball/], ["dance", /danc/],
+];
+/** Cross-device activity category (same rules as workout_kind() in build_app_bundle.py). */
+export function kindOf(...names) {
+  const t = names.filter(Boolean).join(" ").toLowerCase();
+  if (t.includes("treadmill_walk") || (t.includes("walk") && t.includes("treadmill"))) return "walk";
+  for (const [kind, rx] of KIND_RULES) if (rx.test(t)) return kind;
+  return "other";
+}
+
+const STAGE = { LIGHT: "light", DEEP: "deep", REM: "rem", AWAKE: "awake", WAKE: "awake", RESTLESS: "awake", ASLEEP: "asleep" };
+
+/**
+ * Sleep dataPoint.sleep -> [[startISO, endISO, stage]] (local ISO with offset), sorted, overlaps
+ * trimmed, touching segments of the same stage merged. stage: deep|light|rem|awake|asleep.
+ */
+export function parseSleepStages(sleep) {
+  const raw = [];
+  for (const x of (sleep && sleep.stages) || []) {
+    const s = Date.parse(x.startTime), e = Date.parse(x.endTime);
+    if (!(e > s)) continue;
+    raw.push([s, e, STAGE[String(x.type).toUpperCase()] || "asleep", x.startUtcOffset, x.endUtcOffset ?? x.startUtcOffset]);
+  }
+  raw.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (let [s, e, st, so, eo] of raw) {
+    const last = out[out.length - 1];
+    if (last && s < last[1]) s = last[1];
+    if (e <= s) continue;
+    if (last && last[2] === st && s - last[1] <= 60000) { last[1] = Math.max(last[1], e); last[4] = eo; }
+    else out.push([s, e, st, so, eo]);
+  }
+  return out.map(([s, e, st, so, eo]) => [toLocalIso(new Date(s).toISOString(), so), toLocalIso(new Date(e).toISOString(), eo), st]);
+}
+
+/** The main sleep of one wake-day: flagged main, else the longest sleep period. */
+export function pickMainSleep(list) {
+  if (!list || !list.length) return null;
+  return list.find((s) => s.metadata?.mainSleep || s.metadata?.main) ||
+    list.reduce((a, b) => ((n(b.summary?.minutesInSleepPeriod) ?? 0) > (n(a.summary?.minutesInSleepPeriod) ?? 0) ? b : a));
+}
+
+/** Wake date (local) of a sleep session. */
+export const sleepDay = (s) => {
+  const iv = (s && s.interval) || {};
+  const l = toLocalIso(iv.endTime, iv.endUtcOffset);
+  return l ? l.slice(0, 10) : null;
+};
+
+/** All of one wake-day's sleep sessions -> Fitbit block fields + top-level stages. */
+export function parseSleepDay(list) {
+  const main = pickMainSleep(list);
+  if (!main) return null;
+  const sm = main.summary || {};
+  const st = Object.fromEntries((sm.stagesSummary || []).map((x) => [String(x.type).toLowerCase(), n(x.minutes)]));
+  const stages = parseSleepStages(main);
+  return {
+    f: {
+      on: main.interval?.startTime, off: main.interval?.endTime,
+      asleep: n(sm.minutesAsleep), inBed: n(sm.minutesInSleepPeriod), awake: n(sm.minutesAwake),
+      light: st.light, deep: st.deep, rem: st.rem,
+      asleepAll: list.reduce((acc, s) => acc + (n(s.summary?.minutesAsleep) || 0), 0),
+    },
+    stages: stages.length ? stages : undefined,
+    window: main.interval?.startTime ? [main.interval.startTime, main.interval.endTime] : null,
+  };
+}
+
+/**
+ * exercise dataPoint.exercise -> workout. hrz = minutes in Fitbit HR zones [light, moderate,
+ * vigorous, peak] (from metricsSummary.heartRateZoneDurations "780s"); start is local ISO.
+ */
+export function parseExercise(x) {
+  x = x || {};
+  const iv = x.interval || {};
+  const m = x.metricsSummary || {};
+  const z = m.heartRateZoneDurations;
+  const ms = Date.parse(iv.endTime) - Date.parse(iv.startTime);
+  const name = x.displayName || x.exerciseType || "workout";
+  const dist = n(m.distanceMillimeters);
+  const w = {
+    type: String(name).toLowerCase(), kind: kindOf(x.exerciseType, name),
+    start: toLocalIso(iv.startTime, iv.startUtcOffset),
+    min: Number.isFinite(ms) ? Math.round(ms / 60000) : undefined,
+    kcal: int(m.caloriesKcal), avgHr: int(m.averageHeartRateBeatsPerMinute), azm: int(m.activeZoneMinutes),
+    steps: int(m.steps), km: dist ? Math.round(dist / 1e4) / 100 : undefined,
+    hrz: z ? ["lightTime", "moderateTime", "vigorousTime", "peakTime"].map((k) => Math.round((secs(z[k]) || 0) / 60)) : undefined,
+    src: "fitbit",
+  };
+  for (const k of Object.keys(w)) if (w[k] === undefined || w[k] === null) delete w[k];
+  return w;
+}
+
+/** UTC ranges of whole local days [start..end], at most `maxDays` per range (rollUp limit 14 d). */
+export function hourRanges(start, end, maxDays = 13) {
+  const out = [];
+  const mid = (s) => new Date(`${s}T00:00:00`).toISOString(); // local midnight
+  for (let s = start; s <= end; s = addDays(s, maxDays)) {
+    const e = addDays(s, maxDays - 1) < end ? addDays(s, maxDays - 1) : end;
+    out.push({ startTime: mid(s), endTime: mid(addDays(e, 1)) });
+  }
+  return out;
+}
+
+/**
+ * heart-rate rollUp points (windowSize 3600s) -> Map(localDay -> [24 x int|null]), local clock
+ * hours of this device. Each point: {startTime, endTime, heartRate:{beatsPerMinuteAvg,...}}.
+ */
+export function parseHourlyHr(points) {
+  const acc = new Map();
+  for (const p of points || []) {
+    const v = n(p?.heartRate?.beatsPerMinuteAvg);
+    const t = Date.parse(p?.startTime);
+    if (v === undefined || v < 25 || v > 230 || !Number.isFinite(t)) continue;
+    const d = localDay(t);
+    const h = new Date(t).getHours();
+    if (!acc.has(d)) acc.set(d, Array.from({ length: 24 }, () => [0, 0]));
+    const c = acc.get(d)[h];
+    c[0] += v;
+    c[1] += 1;
+  }
+  const out = new Map();
+  for (const [d, hrs] of acc) out.set(d, hrs.map(([s, k]) => (k ? Math.round(s / k) : null)));
+  return out;
+}
+
+/** Raw heart-rate dataPoints -> lowest 5-minute mean (needs >= 5 readings), 1 decimal. */
+export function minRollingHr(points) {
+  const hr = (points || [])
+    .map((p) => [Date.parse(p.heartRate?.sampleTime?.physicalTime), Number(p.heartRate?.beatsPerMinute)])
+    .filter((x) => Number.isFinite(x[0]) && Number.isFinite(x[1]))
+    .sort((a, b) => a[0] - b[0]);
+  let best = null;
+  for (let i = 0, j = 0; i < hr.length; i++) {
+    while (hr[i][0] - hr[j][0] > 5 * 60000) j++;
+    if (i - j >= 4) {
+      let sum = 0;
+      for (let k = j; k <= i; k++) sum += hr[k][1];
+      const m = sum / (i - j + 1);
+      if (best == null || m < best) best = m;
+    }
+  }
+  return best == null ? null : Math.round(best * 10) / 10;
+}
+
+/** Workouts -> top-level day summary fields (wk, wkMin, wkTypes). */
+export function workoutSummary(list) {
+  return {
+    wk: list.length,
+    wkMin: list.reduce((s, w) => s + (w.min || 0), 0),
+    wkTypes: [...new Set(list.map((w) => w.type))].join(" + "),
+  };
+}
 
 // ------------------------------------------------------------------ sync
 
 /**
- * Pull everything from `start` to `end` (inclusive, YYYY-MM-DD) and merge it into storage
- * as Fitbit blocks: { d, f: {...} }. Returns the number of days touched.
+ * Pull everything from `start` to `end` (inclusive, YYYY-MM-DD) and merge it into storage as
+ * { d, f: {...Fitbit fields, workouts}, hr24: [24], stages: [[startISO,endISO,stage]], wk... }.
+ * f is merged key by key into what's stored; hr24 / stages (top-level arrays) replace.
+ * Returns the number of days touched.
  */
 export async function syncRange(start, end, onStep = () => {}) {
-  const byDay = new Map();
+  const byDay = new Map(); // d -> Fitbit block
+  const top = new Map(); // d -> top-level fields (hr24, stages)
+  const inRange = (d) => d && d >= start && d <= end;
   const put = (d, obj) => {
-    if (!d || d < start || d > end) return;
+    if (!inRange(d)) return;
     const cur = byDay.get(d) || {};
     for (const [k, v] of Object.entries(obj)) if (v !== undefined && !Number.isNaN(v)) cur[k] = v;
     byDay.set(d, cur);
+  };
+  const putTop = (d, k, v) => {
+    if (!inRange(d) || v === undefined || v === null) return;
+    top.set(d, { ...(top.get(d) || {}), [k]: v });
+  };
+  const soft = (err, also = []) => {
+    if (err.code === "auth" || also.includes(err.code)) throw err;
   };
 
   // 1) daily totals via dailyRollUp (14-day chunks)
@@ -145,12 +341,23 @@ export async function syncRange(start, end, onStep = () => {}) {
         });
         for (const p of r.rollupDataPoints || []) put(civilDate(p.civilStartTime), map(p));
       } catch (err) {
-        if (err.code === "auth" || err.code === "linked") throw err;
+        soft(err, ["linked"]);
       }
     }
   }
 
-  // 2) one-value-per-day metrics
+  // 2) hourly heart rate (24 values per day) via rollUp, windowSize 1 h, <= 14 days per call
+  onStep("hourly heart rate");
+  for (const range of hourRanges(start, end)) {
+    try {
+      const r = await call("POST", "/dataTypes/heart-rate/dataPoints:rollUp", { body: { range, windowSize: "3600s" } });
+      for (const [d, arr] of parseHourlyHr(r.rollupDataPoints)) if (arr.some((v) => v != null)) putTop(d, "hr24", arr);
+    } catch (err) {
+      soft(err, ["linked"]);
+    }
+  }
+
+  // 3) one-value-per-day metrics
   const daily = [
     ["daily-resting-heart-rate", "dailyRestingHeartRate", (x) => ({ rhr: n(x.beatsPerMinute) })],
     ["daily-heart-rate-variability", "dailyHeartRateVariability", (x) => ({
@@ -172,11 +379,11 @@ export async function syncRange(start, end, onStep = () => {}) {
         put(civilDate(x.date), map(x));
       }
     } catch (err) {
-      if (err.code === "auth" || err.code === "linked") throw err;
+      soft(err, ["linked"]);
     }
   }
 
-  // 3) sleep sessions (main sleep -> stages; all sessions -> total)
+  // 4) sleep sessions (main sleep -> summary + stage segments; all sessions -> total)
   onStep("sleep");
   const windows = [];
   try {
@@ -185,83 +392,58 @@ export async function syncRange(start, end, onStep = () => {}) {
     const perDay = new Map();
     for (const p of pts) {
       const s = p.sleep || {};
-      const d = localDay(s.interval?.endTime);
+      const d = sleepDay(s) || localDay(s.interval?.endTime);
       if (!perDay.has(d)) perDay.set(d, []);
       perDay.get(d).push(s);
     }
     for (const [d, list] of perDay) {
-      const main = list.find((s) => s.metadata?.mainSleep || s.metadata?.main) || list.reduce((a, b) => (n(b.summary?.minutesInSleepPeriod) > n(a.summary?.minutesInSleepPeriod) ? b : a));
-      const sm = main.summary || {};
-      const st = Object.fromEntries((sm.stagesSummary || []).map((x) => [String(x.type).toLowerCase(), n(x.minutes)]));
-      put(d, {
-        on: main.interval?.startTime, off: main.interval?.endTime,
-        asleep: n(sm.minutesAsleep), inBed: n(sm.minutesInSleepPeriod), awake: n(sm.minutesAwake),
-        light: st.light, deep: st.deep, rem: st.rem,
-        asleepAll: list.reduce((acc, s) => acc + (n(s.summary?.minutesAsleep) || 0), 0),
-      });
-      if (main.interval?.startTime) windows.push([d, main.interval.startTime, main.interval.endTime]);
+      const r = parseSleepDay(list);
+      if (!r) continue;
+      put(d, r.f);
+      putTop(d, "stages", r.stages);
+      if (r.window) windows.push([d, ...r.window]);
     }
   } catch (err) {
-    if (err.code === "auth" || err.code === "linked") throw err;
+    soft(err, ["linked"]);
   }
 
-  // 4) raw overnight heart rate -> unsmoothed resting HR (lowest 5-min average asleep)
+  // 5) raw overnight heart rate -> unsmoothed resting HR (lowest 5-min average asleep)
   onStep("overnight heart rate");
   for (const [d, s, e] of windows) {
     if (d < start) continue;
     try {
       const f = "heart_rate.sample_time.physical_time";
-      const pts = await listAll("heart-rate", `${f} >= "${s}" AND ${f} < "${e}"`, 5000);
-      const hr = pts
-        .map((p) => [Date.parse(p.heartRate?.sampleTime?.physicalTime), Number(p.heartRate?.beatsPerMinute)])
-        .filter((x) => isFinite(x[0]) && isFinite(x[1]))
-        .sort((a, b) => a[0] - b[0]);
-      let best = null;
-      for (let i = 0, j = 0; i < hr.length; i++) {
-        while (hr[i][0] - hr[j][0] > 5 * 60000) j++;
-        if (i - j >= 4) {
-          let sum = 0;
-          for (let k = j; k <= i; k++) sum += hr[k][1];
-          const m = sum / (i - j + 1);
-          if (best == null || m < best) best = m;
-        }
-      }
-      if (best != null) put(d, { rhrNight: Math.round(best * 10) / 10 });
+      const best = minRollingHr(await listAll("heart-rate", `${f} >= "${s}" AND ${f} < "${e}"`, 5000));
+      if (best != null) put(d, { rhrNight: best });
     } catch (err) {
-      if (err.code === "auth") throw err;
+      soft(err);
     }
   }
 
-  // 5) workouts
+  // 6) workouts (with HR-zone minutes)
   onStep("workouts");
   try {
     const f = "exercise.interval.civil_start_time";
     const pts = await listAll("exercise", `${f} >= "${start}" AND ${f} < "${addDays(end, 1)}"`, 25);
     const per = new Map();
     for (const p of pts) {
-      const x = p.exercise || {};
-      const d = localDay(x.interval?.startTime);
+      const w = parseExercise(p.exercise);
+      const d = w.start ? w.start.slice(0, 10) : null;
+      if (!d) continue;
       if (!per.has(d)) per.set(d, []);
-      const ms = Date.parse(x.interval?.endTime) - Date.parse(x.interval?.startTime);
-      per.get(d).push({
-        type: (x.displayName || x.exerciseType || "workout").toLowerCase(),
-        min: Math.round(ms / 60000), kcal: n(x.metricsSummary?.caloriesKcal),
-        avgHr: n(x.metricsSummary?.averageHeartRateBeatsPerMinute), azm: n(x.metricsSummary?.activeZoneMinutes),
-        start: x.interval?.startTime,
-      });
+      per.get(d).push(w);
     }
-    for (const [d, list] of per) put(d, { workouts: list });
+    for (const [d, list] of per) put(d, { workouts: list.sort((a, b) => (a.start < b.start ? -1 : 1)) });
   } catch (err) {
-    if (err.code === "auth") throw err;
+    soft(err);
   }
 
-  const days = [...byDay.entries()].map(([d, f]) => {
-    const day = { d, f };
-    if (f.workouts) {
-      day.wk = f.workouts.length;
-      day.wkMin = f.workouts.reduce((s, w) => s + (w.min || 0), 0);
-      day.wkTypes = [...new Set(f.workouts.map((w) => w.type))].join(" + ");
-    }
+  const all = new Set([...byDay.keys(), ...top.keys()]);
+  const days = [...all].sort().map((d) => {
+    const f = byDay.get(d);
+    const day = { d, ...(top.get(d) || {}) };
+    if (f && Object.keys(f).length) day.f = f;
+    if (f && f.workouts) Object.assign(day, workoutSummary(f.workouts));
     return day;
   });
   await mergeDays(days);

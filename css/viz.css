@@ -1,0 +1,149 @@
+/* Pulse viz library styles (js/viz.js). Uses the app's CSS vars; stage colours are overridable. */
+.viz {
+  --st-awake: #f1ede4;
+  --st-rem: #5ec8f2;
+  --st-light: #4f7dff;
+  --st-deep: #7a4dff;
+  --st-asleep: #8fa6c9;
+  position: relative; margin: 6px 0 2px; min-width: 0;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.viz-title { font-size: 13px; font-weight: 600; color: var(--text); margin: 0 0 6px; }
+.viz svg.viz-svg { display: block; width: 100%; height: auto; touch-action: pan-y; overflow: visible; }
+.viz svg text { font-family: inherit; }
+.viz-empty { color: var(--muted); text-align: center; font-size: 13px; padding: 26px 0; border: 1px dashed var(--line); border-radius: 14px; }
+
+/* text */
+.viz .viz-ax { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.viz .viz-strong { fill: var(--text); font-weight: 600; }
+.viz .viz-dim { fill: var(--muted); color: var(--muted); }
+.viz .viz-center-big { fill: var(--text); font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.viz-note { font-size: 12px; line-height: 1.4; color: var(--muted); margin-top: 6px; }
+.viz-stats { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.viz-stats b { color: var(--text); font-weight: 650; }
+.viz-warn { color: var(--ok); font-size: 11px; border: 1px solid rgba(245,196,81,.35); border-radius: 999px; padding: 0 6px; }
+
+/* legend */
+.viz-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+.viz-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.viz-legend i.viz-dot { border-radius: 50%; }
+.viz-legend i.viz-dash { width: 14px; height: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; vertical-align: 3px; }
+.viz-legend b { color: var(--text); font-weight: 600; }
+.viz-legend .viz-sep { opacity: .5; }
+.viz-cal-legend { gap: 3px; }
+.viz-cal-legend i { width: 11px; height: 11px; margin: 0; }
+.viz-cal-legend span { margin: 0 4px; }
+.viz-ramp { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--rhr), var(--track) 50%, var(--strain)); }
+.viz-ramp-heat { background: linear-gradient(90deg, #16223d, #24407a, #5b3f95, #a8417f, #e3604f, #f6a93b, #fde68a); }
+
+/* tooltip */
+.viz-tip {
+  position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; opacity: 0;
+  transition: opacity .15s ease, left .08s ease, top .08s ease;
+  background: rgba(22, 26, 36, .97); border: 1px solid var(--line); border-radius: 11px;
+  padding: 6px 10px; font-size: 12px; line-height: 1.4; color: var(--text);
+  max-width: 240px; width: max-content; box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  font-variant-numeric: tabular-nums;
+}
+.viz-tip .viz-tip-h { color: var(--muted); font-size: 11px; margin-bottom: 1px; }
+.viz-tip b { font-weight: 650; }
+
+/* generic marks */
+.viz .viz-grid { stroke: var(--line); stroke-width: 1; }
+.viz .viz-axis-line { stroke: var(--line); stroke-width: 1; }
+.viz .viz-plotbg { fill: var(--zone); }
+.viz .viz-zone { fill: var(--zone); }
+.viz .viz-median { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; opacity: .8; }
+.viz .viz-tick { stroke: var(--muted); stroke-width: 1; opacity: .5; }
+.viz .viz-tick-major { opacity: .9; stroke-width: 1.5; }
+.viz .viz-trail { fill: none; stroke: var(--text); stroke-width: 1.2; opacity: .45; stroke-linecap: round; }
+.viz .viz-trail-dot { fill: var(--text); opacity: .55; }
+.viz .viz-halo { fill: var(--text); opacity: .12; }
+.viz .viz-latest { stroke: var(--text); stroke-width: 1.5; }
+.viz .viz-mark { pointer-events: none; }
+.viz .viz-mark-box { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.viz .viz-mark-ring { fill: none; stroke: var(--text); stroke-width: 1.6; }
+.viz .viz-mark-row { fill: var(--text); opacity: .08; }
+.viz .viz-mark-col { fill: var(--text); opacity: .07; }
+.viz .viz-mark-line { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 3; opacity: .8; }
+.viz .viz-mark-arc { fill: none; stroke: var(--text); stroke-linecap: round; opacity: .9; }
+
+/* calendar */
+.viz-cal-row { display: flex; align-items: flex-start; }
+.viz-cal-gut { flex: 0 0 auto; display: block; }
+.viz-scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none; overscroll-behavior-x: contain; }
+.viz-scroll::-webkit-scrollbar { display: none; }
+.viz-scroll svg.viz-fixed { display: block; width: auto; height: auto; max-width: none; touch-action: pan-x pan-y; }
+.viz .viz-cell-empty { fill: var(--track); opacity: .55; }
+.viz .viz-cell-future { fill: var(--track); opacity: .2; }
+.viz .viz-cell-diag { fill: var(--track); opacity: .5; }
+.viz .viz-cell-today { fill: none; stroke: var(--text); stroke-width: 1.2; opacity: .85; }
+.viz .viz-cell-txt { fill: var(--muted); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.viz .viz-cell-txt.viz-strong { fill: #fff; }
+
+/* polar clock */
+.viz .viz-ring-outline { fill: none; stroke: var(--line); }
+.viz .viz-polar-night { fill: none; stroke: var(--zone); }
+.viz .viz-polar-arc { fill: none; stroke: var(--sleep); }
+.viz .viz-polar-last { fill: none; stroke: var(--text); opacity: .95; }
+.viz .viz-polar-med { stroke-width: 1.2; stroke-dasharray: 2 3; }
+.viz .viz-polar-bed { stroke: var(--hrv); fill: var(--hrv); }
+.viz .viz-polar-wake { stroke: var(--ok); fill: var(--ok); }
+.viz .viz-polar-dot { stroke: var(--bg); stroke-width: 2; }
+
+/* poincare / scatter */
+.viz .viz-identity { stroke: var(--muted); stroke-dasharray: 4 4; opacity: .6; }
+.viz .viz-ellipse { fill: var(--band); stroke: var(--accent); stroke-width: 1.2; stroke-opacity: .7; }
+.viz .viz-sdaxis { stroke: var(--accent); stroke-width: 1; opacity: .55; }
+.viz .viz-dot-pt { fill-opacity: .5; }
+.viz .viz-ci { fill: var(--band); }
+.viz .viz-fit { stroke: var(--text); stroke-width: 2; stroke-linecap: round; }
+
+/* quadrant */
+.viz .viz-quad { fill: transparent; }
+.viz .viz-quad.viz-q1 { fill: rgba(61, 220, 151, .06); }
+.viz .viz-quad.viz-q2 { fill: rgba(255, 107, 107, .05); }
+.viz .viz-quad.viz-q0, .viz .viz-quad.viz-q3 { fill: var(--zone); }
+.viz .viz-quad-label { font-size: 10.5px; }
+.viz .viz-quad-label .viz-strong { fill: var(--text); }
+
+/* ridgeline */
+.viz .viz-ridge-line { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.viz .viz-ridge-base { stroke: var(--line); }
+.viz .viz-ridge-med { stroke: var(--text); stroke-width: 1.5; stroke-linecap: round; }
+
+/* hypnogram */
+.viz .viz-lane { fill: var(--zone); }
+.viz .viz-hypno-step { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .55; stroke-linejoin: round; }
+.viz-hypno-legend { gap: 6px 14px; }
+
+/* hour heatmap */
+.viz .viz-prof-line { fill: none; stroke: var(--rhr); stroke-width: 1.8; }
+
+/* histogram */
+.viz .viz-kde { fill: none; stroke: var(--text); stroke-width: 1.3; opacity: .45; }
+.viz .viz-marker { stroke: var(--text); stroke-width: 1.6; }
+.viz .viz-marker-dot { fill: var(--text); }
+
+/* path diagram */
+.viz .viz-edge { fill: none; stroke-linecap: round; opacity: .85; }
+.viz .viz-edge.pos { stroke: var(--good); }
+.viz .viz-edge.neg { stroke: var(--bad); }
+.viz .viz-edge.ns { stroke-dasharray: 5 4; opacity: .45; }
+.viz .viz-edge-pill { fill: var(--card); stroke-width: 1; }
+.viz .viz-edge-pill.pos { stroke: rgba(61, 220, 151, .55); }
+.viz .viz-edge-pill.neg { stroke: rgba(255, 107, 107, .55); }
+.viz .viz-edge-pill.ns { stroke: var(--line); }
+.viz .viz-edge-txt { fill: var(--text); font-size: 9.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.viz .viz-node { fill: var(--card2); stroke: var(--line); stroke-width: 1; }
+.viz .viz-node-txt { fill: var(--text); font-size: 10px; font-weight: 600; }
+
+/* gauge */
+.viz-gauge svg.viz-svg { max-width: 260px; margin: 0 auto; }
+.viz .viz-gauge-track { fill: none; stroke: var(--track); stroke-linecap: round; }
+.viz .viz-gauge-zone { fill: none; stroke-opacity: .28; }
+.viz .viz-gauge-val { fill: none; stroke-linecap: round; }
+.viz .viz-gauge-knob { fill: var(--card); stroke-width: 3; }
+.viz .viz-gauge-val-txt { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; }
+
+@media (prefers-reduced-motion: reduce) { .viz-tip { transition: none; } }

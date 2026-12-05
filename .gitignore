@@ -1,3 +1,7 @@
 *.json
 !manifest.webmanifest
+!package.json
+pulse_history.json
+*history*.json
+*.csv
 .DS_Store
